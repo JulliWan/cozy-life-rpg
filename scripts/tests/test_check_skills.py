@@ -14,7 +14,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "check-skills.py"
 
@@ -636,6 +639,19 @@ class TestProvenance(Base):
         self.assertEqual(code, 1)
         self.assertIn("untracked-file", self.codes(data))
 
+    def test_gitignored_runtime_file_is_still_reported(self) -> None:
+        # Runtime files hidden by .gitignore must not silently drop out of the
+        # manifest comparison: git ls-files --others runs without --exclude-standard.
+        d = self.fx.skill("alpha", "name: alpha\ndescription: x")
+        self.opt_in(d)
+        (self.fx.root / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        self.fx.git_init()
+        (d / "runtime.log").write_text("ignored runtime state\n", encoding="utf-8")
+        code, data = self.run_check()
+        self.assertEqual(code, 1)
+        untracked = [i for i in data["issues"] if i["code"] == "untracked-file"]
+        self.assertTrue(any("runtime.log" in i["path"] for i in untracked), untracked)
+
     def test_git_binary_missing_is_diagnostic(self) -> None:
         d = self.fx.skill("alpha", "name: alpha\ndescription: x")
         self.opt_in(d)
@@ -716,6 +732,56 @@ class TestSymlinks(Base):
         code, data = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("symlink-forbidden", self.codes(data))
+
+
+class TestSymlinkContainmentUnit(Base):
+    """In-process regression: a forbidden link must never reach reading/hashing.
+
+    Hosts without symlink privileges skip the filesystem tests above, so this
+    one fakes the link and the tree walk instead of creating a real symlink.
+    """
+
+    def _load_module(self):
+        spec = spec_from_file_location("check_skills_under_test", SCRIPT)
+        module = module_from_spec(spec)
+        sys.modules[spec.name] = module  # dataclasses resolve cls.__module__
+        spec.loader.exec_module(module)
+        return module
+
+    def test_digest_never_receives_a_symlink(self) -> None:
+        d = self.fx.skill("alpha", "name: alpha\ndescription: x",
+                          extra={"references/link.md": "real file behind a fake link\n"})
+        # The manifest and git both list the path, so only the containment stop
+        # keeps the fake link away from hashing.
+        self.opt_in(d, "SKILL.md", "references/link.md")
+        self.fx.git_init()
+
+        module = self._load_module()
+        fake_link = d / "references" / "link.md"
+        real_is_symlink = Path.is_symlink
+
+        def is_symlink(path: Path) -> bool:
+            return path == fake_link or real_is_symlink(path)
+
+        hashed: list = []
+        real_digest = module.canonical_digest
+
+        def digest(path: Path) -> str:
+            hashed.append(path)
+            return real_digest(path)
+
+        report = module.Report()
+        args = SimpleNamespace(size_warn_bytes=8192, size_warn_chars=8192, max_description=1024)
+        repo_root = module.repo_root_of(self.fx.skills)
+        with mock.patch.object(Path, "is_symlink", is_symlink), \
+                mock.patch.object(module, "iter_tree",
+                                  lambda _d: iter([d / "SKILL.md", d / "PROVENANCE.md", fake_link])), \
+                mock.patch.object(module, "canonical_digest", digest):
+            module.check_skill(d, self.fx.skills, repo_root, "", args, report)
+
+        self.assertEqual([i.code for i in report.issues], ["symlink-forbidden"])
+        self.assertIn("link.md", report.issues[0].path)
+        self.assertEqual(hashed, [], "a forbidden symlink must never reach hashing")
 
 
 class TestHashing(Base):

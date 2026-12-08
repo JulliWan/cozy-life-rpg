@@ -3,6 +3,14 @@
 
 Phase 1 scope (Issue #9): stdlib only, no network, no installs, no CI wiring.
 
+Trusted local checkout only
+----------------------------
+This is a **limited integrity checker** for skills inside an already-trusted
+repository: it detects accidental drift from a manifest, not a security
+sandbox and not a full YAML/Markdown parser. Git, the filesystem and the
+frontmatter grammar are all trusted inputs; a hostile checkout or a crafted
+skill can still influence the result. Run it on a trusted working tree only.
+
 Opt-in scope
 ------------
 Only **opted-in** skills are gated: a skill directory is opted in when it
@@ -46,17 +54,20 @@ A symlinked root is a usage error (exit 2). A symlinked skill directory and any
 symlink anywhere inside a skill are rejected **before** any file content is
 read or hashed: skill trees are scanned with ``os.walk(followlinks=False)``, so
 nested links, escaped links and link loops are reported as ``symlink-forbidden``
-(loop-safe) instead of being followed. A missing ``SKILL.md`` is reported even
-for non-opted-in directories.
+(loop-safe) instead of being followed, and the skill is then skipped entirely —
+no later read, link check or hash runs on that tree. A missing ``SKILL.md`` is
+reported even for non-opted-in directories.
 
 Git gate is fail-closed
 -----------------------
 Tracking data comes from git. If the ``git`` executable is missing, ``git
 rev-parse``/``git ls-files`` fail, or the skill is outside the repository, the
 result is an error (``git-unavailable``/``tracking-unavailable``), never a
-warning with exit 0. Files present on disk but untracked are reported as
-``untracked-file``: they affect runtime/link closure but would otherwise be
-invisible to the manifest comparison.
+warning with exit 0. Files present on disk but untracked — including files
+ignored by ``.gitignore`` — are reported as ``untracked-file``: they affect
+runtime/link closure but would otherwise be invisible to the manifest
+comparison. Acceptance for a managed skill requires a PROVENANCE.md entry
+(``not-opted-in`` is intentionally a warning, not an error).
 
 Hashing policy (line endings and encoding)
 ------------------------------------------
@@ -388,7 +399,7 @@ def git_skill_files(repo_root: Path, skill_dir: Path) -> tuple[set, set]:
         files = [p for p in proc.stdout.decode("utf-8", "replace").split("\0") if p]
         return {p[len(prefix):] for p in files if p.startswith(prefix)}
 
-    return listing([]), listing(["--others", "--exclude-standard"])
+    return listing([]), listing(["--others"])
 
 
 def strip_code(text: str) -> str:
@@ -443,14 +454,18 @@ def check_skill(skill_dir: Path, root: Path, repo_root, git_error: str, args, re
         report.add("symlink-skill", marker,
                    f"skill directory is a symlink to {safe_resolve(skill_dir)}; refused before reading")
         return
-    symlinks = {p for p in iter_tree(skill_dir) if p.is_symlink()}
-    for link in sorted(symlinks):
-        rel = link.relative_to(skill_dir).as_posix()
-        report.add("symlink-forbidden", f"{marker}/{rel}",
-                   f"symlink is not allowed inside a skill (target: {safe_resolve(link)}); skipped before reading")
+    links = [p for p in iter_tree(skill_dir) if p.is_symlink()]
+    if links:
+        for link in sorted(links):
+            rel = link.relative_to(skill_dir).as_posix()
+            report.add("symlink-forbidden", f"{marker}/{rel}",
+                       f"symlink is not allowed inside a skill (target: {safe_resolve(link)}); skipped before reading")
+        # Stop here: with a link in the tree no file below is read or hashed.
+        return
 
     skill_md = skill_dir / "SKILL.md"
-    if skill_md in symlinks or skill_md.is_symlink():
+    if skill_md.is_symlink():
+        report.add("symlink-forbidden", f"{marker}/SKILL.md", "SKILL.md is a symlink; refused before reading")
         return
     if not skill_md.is_file():
         report.add("no-skill-md", marker, "SKILL.md not found in skill directory")
@@ -514,7 +529,7 @@ def check_skill(skill_dir: Path, root: Path, repo_root, git_error: str, args, re
         manifest_ok = False
         report.add("provenance-malformed", f"{marker}/PROVENANCE.md", str(exc))
 
-    for md in sorted(p for p in iter_tree(skill_dir) if p.suffix == ".md" and p.is_file() and p not in symlinks):
+    for md in sorted(p for p in iter_tree(skill_dir) if p.suffix == ".md" and p.is_file() and not p.is_symlink()):
         try:
             body = read_text(md)
         except EncodingError as exc:
@@ -557,8 +572,8 @@ def check_skill(skill_dir: Path, root: Path, repo_root, git_error: str, args, re
 
     for p in sorted(untracked):
         report.add("untracked-file", f"{marker}/{p}",
-                   "file is present on disk but untracked; it participates in runtime/link closure but not in "
-                   "the manifest comparison — 'git add' it or remove it")
+                   "file exists on disk but is untracked (including .gitignore'd runtime files); it participates "
+                   "in runtime/link closure but not in the manifest comparison — 'git add -f' it or remove it")
     tracked.discard("PROVENANCE.md")
 
     if not manifest_ok:
@@ -572,7 +587,7 @@ def check_skill(skill_dir: Path, root: Path, repo_root, git_error: str, args, re
         report.add("manifest-missing", f"{marker}/PROVENANCE.md", f"{p} is tracked but not listed")
     for p in sorted(set(hashes) & tracked):
         f = skill_dir / p
-        if p in symlinks or not f.is_file():
+        if f.is_symlink() or not f.is_file():
             report.add("manifest-path-missing", f"{marker}/PROVENANCE.md", f"{p} listed but absent from disk")
             continue
         try:
