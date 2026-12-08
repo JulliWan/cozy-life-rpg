@@ -2,7 +2,12 @@
 
 Статусы на 2026-12-08:
 - Superpowers — подключён в ChatGPT; доступность в Codex/DSH не проверена.
-- setcodes/gamedev-skills (game-designer) — кандидат, не установлен; https://github.com/setcodes/gamedev-skills
+- game-designer v1.0.0 — проверенная repo-local копия, предложена к принятию через PR; фактическое распознавание в Codex/DSH не проверено.
+  - Источник: https://github.com/setcodes/gamedev-skills/tree/096c224aa498a789fa99d476583029fcb9f538e1/skills/game-designer
+  - Ревизия: 096c224aa498a789fa99d476583029fcb9f538e1
+  - Лицензия: MIT; оригинальный LICENSE сохранён.
+  - Аудит 2026-12-08: прочитаны все 6 файлов каталога (SKILL.md, LICENSE, agents/openai.yaml, 3 references). Нет скриптов, hooks, обязательных MCP, команд установки или запросов секретов. Текстовый аудит не является гарантией безопасности; исполнение и загрузка в Codex/DSH не проверялись.
+  - Назначение: engine-neutral геймдизайн, спецификации механик, прогрессия, playtests. Правила проекта имеют приоритет; предложения не становятся утверждёнными механиками.
 - mblode/agent-skills (planning, tidy) — кандидаты, не установлены; https://github.com/mblode/agent-skills
 - Godot / web-specific skills — отложены до выбора стека.
 
