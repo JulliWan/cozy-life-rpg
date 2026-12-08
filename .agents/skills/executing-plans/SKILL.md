@@ -5,12 +5,13 @@ description: Use when executing an implementation plan in the current session as
 
 > **[DSH] Адаптация для DSH.** Текст навыка ниже — дословная копия апстрима на зафиксированном коммите. Этот блок добавлен при вендоринге; помимо него есть только точечные пометки `> [DSH] НЕДОСТУПНО:` в теле.
 
-- [DSH] Нет запуска субагентов; «фальшивые» субагенты и выдуманные отчёты ревьюера запрещены. Финальное ревью — отдельный проход саморевью по ветке.
+- [DSH] Субагенты в этом пилоте не используются: это политика, а не отсутствие инструмента — в DSH субагенты есть и ранее применялись, `gh` доступен. «Фальшивые» субагенты и выдуманные отчёты ревьюера запрещены. Финальное ревью — отдельный проход саморевью по ветке; для T2 этого недостаточно: нужен внешний независимый ревьюер, саморевью его не заменяет.
 - [DSH] Нет git worktrees: `superpowers:using-git-worktrees` отсутствует; работа идёт в текущей ветке, созданной владельцем.
 - [DSH] Нет исполнения сторонних скриптов, плагинов и команд: `scripts/*` этого и соседних навыков не вендорены (см. пометки `> [DSH] НЕДОСТУПНО:` ниже) — эти шаги делать вручную.
 - [DSH] Нет live evals и обхода разрешений/подтверждений среды.
 - [DSH] `superpowers:test-driven-development`, `superpowers:systematic-debugging`, `superpowers:subagent-driven-development`, `superpowers:finishing-a-development-branch` в репозитории отсутствуют: их требования выполнять как практику (тест до кода, поиск причины), но не как вызов навыка.
 - [DSH] Правила проекта (`AGENTS.md`) важнее текста навыка.
+- [DSH] Активация только вручную: штатный инструмент `skill` DSH, плоские имена (`<name>`, без префикса `superpowers:`). Автоматического bootstrap и автоактивации нет; наличие файла в репозитории ≠ навык загружен в среду.
 
 # Executing Plans
 
@@ -271,7 +272,7 @@ explicitly; an omitted model inherits the session's, which may not be the
 most capable. This is the one fresh context the whole run buys. Do not
 skip it, and do not replace it with your own read of the diff.
 
-> [DSH] НЕДОСТУПНО: запуска субагентов в DSH нет — выполнять ветку «Without a subagent tool» ниже и честно называть ревью саморевью.
+> [DSH] НЕ ИСПОЛЬЗУЕТСЯ: в этом пилоте субагенты не применяются по политике — выполнять ветку «Without a subagent tool» ниже и честно называть ревью саморевью; для T2 привлекается внешний независимый ревьюер.
 
 **Without a subagent tool:** read code-reviewer.md and perform that review
 yourself against the package, as a separate pass after the last task's

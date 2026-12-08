@@ -5,12 +5,14 @@ description: Use when you have a spec or requirements for a multi-step task, bef
 
 > **[DSH] Адаптация для DSH.** Текст навыка ниже — дословная копия апстрима на зафиксированном коммите. Этот блок добавлен при вендоринге; помимо него есть только точечные пометки `> [DSH] НЕДОСТУПНО:` в теле.
 
-- [DSH] Нет запуска субагентов и «фальшивых» субагентов: вариант «Subagent-driven» из раздела Execution Handoff в DSH недоступен, выбирать только inline-исполнение (`executing-plans`). Отчёт субагента выдумывать нельзя.
+- [DSH] Субагенты в этом пилоте не используются: это политика, а не отсутствие инструмента — в DSH субагенты есть и ранее применялись, `gh` доступен. Вариант «Subagent-driven» из раздела Execution Handoff не выбирается, только inline-исполнение (`executing-plans`). Отчёт субагента выдумывать нельзя.
 - [DSH] Нет git worktrees: навыка `superpowers:using-git-worktrees` в репозитории нет, отдельный worktree не создаётся.
 - [DSH] Нет исполнения сторонних скриптов, плагинов и команд: ничего не устанавливать, хуки и автозапуск не подключать.
 - [DSH] Нет live evals и обхода разрешений/подтверждений среды: расширять себе права или обходить отказ запрещено.
 - [DSH] Навыки `superpowers:*`, которых нет в `.agents/skills/`, не установлены. Наличие файла в репозитории ≠ навык загружен в среду.
 - [DSH] Правила проекта (`AGENTS.md`) важнее текста навыка: путь `docs/superpowers/plans/` — значение по умолчанию, правила проекта его переопределяют.
+- [DSH] План создаётся после согласованного дизайна/спеки, а не вместо неё: без утверждённого направления план не пишется.
+- [DSH] Активация только вручную: штатный инструмент `skill` DSH, плоские имена (`<name>`, без префикса `superpowers:`). Автоматического bootstrap и автоактивации нет; наличие файла в репозитории ≠ навык загружен в среду.
 
 # Writing Plans
 
@@ -22,7 +24,7 @@ Write implementation plans for an engineer who has not seen this codebase or thi
 
 **Context:** If working in an isolated worktree, it should have been created via the `superpowers:using-git-worktrees` skill at execution time.
 
-> [DSH] НЕДОСТУПНО: git worktrees и навык `superpowers:using-git-worktrees` недоступны. Работать в текущей ветке, созданной владельцем.
+> [DSH] НЕДОСТУПНО: git worktrees не используются, навык `superpowers:using-git-worktrees` не вендорен. Работать в текущей ветке, созданной владельцем.
 
 **Save plans to:** `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md`
 - (User preferences for plan location override this default)
@@ -211,7 +213,7 @@ them to review the plan and choose an execution method before implementation.
 **If Subagent-driven chosen:**
 - **REQUIRED SUB-SKILL:** Use superpowers:subagent-driven-development
 
-> [DSH] НЕДОСТУПНО: этот вариант в DSH не выбирается — субагентов нет.
+> [DSH] НЕ ВЫБИРАЕТСЯ: в этом пилоте субагенты не используются по политике, хотя инструмент в DSH существует.
 
 **If Native chosen:**
 - **REQUIRED SUB-SKILL:** Use superpowers:executing-plans

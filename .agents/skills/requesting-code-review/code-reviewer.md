@@ -2,7 +2,7 @@
 
 Use this template when dispatching a code reviewer subagent.
 
-> [DSH] НЕДОСТУПНО: запуска субагентов нет. Шаблон используется как чек-лист отдельного прохода саморевью; строка `Subagent (general-purpose):` описывает роль, а не команду запуска.
+> [DSH] НЕ ИСПОЛЬЗУЕТСЯ: в этом пилоте субагенты не применяются по политике (инструмент в DSH существует). Шаблон используется как чек-лист отдельного прохода саморевью; строка `Subagent (general-purpose):` описывает роль, а не команду запуска. Для T2 саморевью не заменяет внешнего независимого ревьюера.
 
 **Purpose:** Review completed work against requirements and code quality standards before it cascades into more work.
 

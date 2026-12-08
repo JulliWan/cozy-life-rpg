@@ -16,7 +16,7 @@ Files:
 
 ```sha256
 a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400  LICENSE
-16764626604697d7914f04f62660245a6a08025f601c74ee6a18e976915d06cf  SKILL.md
+d9023f65d18e573d9fc4da8e8ad4c077f63bfd40b2fa8df00c712f10a445d1c3  SKILL.md
 ```
 
 Declared references outside this skill directory (same repository):

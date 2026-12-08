@@ -5,17 +5,18 @@ description: Use when completing tasks, implementing major features, or before m
 
 > **[DSH] Адаптация для DSH.** Текст навыка ниже — дословная копия апстрима на зафиксированном коммите. Этот блок добавлен при вендоринге; помимо него есть только точечные пометки `> [DSH] НЕДОСТУПНО:` в теле.
 
-- [DSH] Нет запуска субагентов и «фальшивых» ревьюеров: шаг «Dispatch code reviewer subagent» недоступен, отчёт ревьюера имитировать нельзя. Вместо него — отдельный проход саморевью по шаблону [code-reviewer.md](code-reviewer.md), явно помеченный как self-review.
+- [DSH] Субагенты в этом пилоте не используются: это политика, а не отсутствие инструмента — в DSH субагенты есть и ранее применялись, `gh` доступен. «Фальшивые» ревьюеры запрещены, отчёт ревьюера имитировать нельзя. Шаг «Dispatch code reviewer subagent» не выполняется; вместо него — отдельный проход саморевью по шаблону [code-reviewer.md](code-reviewer.md), явно помеченный как self-review. Для T2 обязателен внешний независимый ревьюер: саморевью его не заменяет.
 - [DSH] Нет git worktrees; диапазон ревью считается от текущей ветки.
-- [DSH] Нет исполнения сторонних скриптов, плагинов и команд; `gh` и доступ к GitHub по умолчанию отсутствуют, PR создаёт владелец.
+- [DSH] Нет исполнения сторонних скриптов, плагинов и команд. Доступ к GitHub через `gh` есть, но PR создаёт и мержит владелец; слияние своего PR запрещено.
 - [DSH] Нет live evals и обхода разрешений/подтверждений среды.
 - [DSH] Правила проекта (`AGENTS.md`) важнее текста навыка.
+- [DSH] Активация только вручную: штатный инструмент `skill` DSH, плоские имена (`<name>`, без префикса `superpowers:`). Автоматического bootstrap и автоактивации нет; наличие файла в репозитории ≠ навык загружен в среду.
 
 # Requesting Code Review
 
 Dispatch a code reviewer subagent to catch issues before they cascade. The reviewer gets precisely crafted context for evaluation — never your session's history.
 
-> [DSH] НЕДОСТУПНО: запуск субагентов недоступен, отчёт ревьюера имитировать нельзя. Вместо диспетчеризации выполни отдельный проход саморевью по шаблону [code-reviewer.md](code-reviewer.md) и явно пометь результат как self-review.
+> [DSH] НЕ ИСПОЛЬЗУЕТСЯ: в этом пилоте субагенты не применяются по политике; отчёт ревьюера имитировать нельзя. Вместо диспетчеризации выполни отдельный проход саморевью по шаблону [code-reviewer.md](code-reviewer.md) и явно пометь результат как self-review.
 
 **Core principle:** Review early, review often.
 
@@ -41,7 +42,7 @@ HEAD_SHA=$(git rev-parse HEAD)
 
 **2. Dispatch code reviewer subagent:**
 
-> [DSH] НЕДОСТУПНО: субагент не запускается; шаблон [code-reviewer.md](code-reviewer.md) применяется вручную, отдельным проходом.
+> [DSH] НЕ ИСПОЛЬЗУЕТСЯ: субагент не запускается; шаблон [code-reviewer.md](code-reviewer.md) применяется вручную, отдельным проходом, и для T2 не заменяет внешнего ревьюера.
 
 Dispatch a `general-purpose` subagent, filling the template at [code-reviewer.md](code-reviewer.md)
 
