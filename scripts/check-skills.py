@@ -34,6 +34,8 @@ from pathlib import Path
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 KEY_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 LINK_RE = re.compile(r"\]\(\s*<?([^)>\s]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+FENCED_RE = re.compile(r"```.*?```|~~~.*?~~~", re.S)
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 SHA256_LINE_RE = re.compile(r"^([0-9a-f]{64})\s+\*?(.+)$")
 ALLOWED_KEYS = {"name", "description", "version", "license", "disable-model-invocation"}
 UNSUPPORTED_PREFIXES = ("-", "{", "[", "|", ">", "&", "*", "!", "%", "@", "`", "?")
@@ -174,6 +176,15 @@ def tracked_files(repo_root, skill_dir: Path):
     return {p[len(prefix):] for p in files if p.startswith(prefix)}
 
 
+def strip_code(text: str) -> str:
+    """Remove fenced blocks and inline code spans: links there are examples, not references.
+
+    Without this, documentation that quotes a sample `[label](example.md)` produces a
+    false 'link-missing'. Reported by a dry run over a real public skill set.
+    """
+    return INLINE_CODE_RE.sub("", FENCED_RE.sub("", text))
+
+
 def inside(path: Path, parent: Path) -> bool:
     try:
         return path.resolve().is_relative_to(parent.resolve())
@@ -227,7 +238,7 @@ def check_skill(skill_dir: Path, root: Path, repo_root, args, report: Report) ->
             report.add("provenance-malformed", f"{marker}/PROVENANCE.md", str(exc))
 
     for md in sorted(p for p in skill_dir.rglob("*.md") if p.is_file()):
-        for m in LINK_RE.finditer(read_text(md)):
+        for m in LINK_RE.finditer(strip_code(read_text(md))):
             target = m.group(1)
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue

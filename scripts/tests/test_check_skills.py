@@ -210,6 +210,30 @@ class TestLinks(Base):
         code, data = self.run_check()
         self.assertEqual(code, 0, self.codes(data))
 
+    def test_links_in_fenced_code_ignored(self) -> None:
+        body = "Example:\n\n```markdown\nSee [form](FORMS.md) and [x](reference/finance.md).\n```\n"
+        d = self.fx.skill("alpha", "name: alpha\ndescription: x", body=body)
+        self.fx.provenance(d, ["SKILL.md"])
+        self.fx.git_init()
+        code, data = self.run_check()
+        self.assertEqual(code, 0, self.codes(data))
+
+    def test_links_in_inline_code_ignored(self) -> None:
+        body = "Write `[label](missing.md)` in your docs.\n"
+        d = self.fx.skill("alpha", "name: alpha\ndescription: x", body=body)
+        self.fx.provenance(d, ["SKILL.md"])
+        self.fx.git_init()
+        code, data = self.run_check()
+        self.assertEqual(code, 0, self.codes(data))
+
+    def test_real_link_next_to_code_block_still_checked(self) -> None:
+        body = "```\n[example](nowhere.md)\n```\n\nSee [ref](missing.md).\n"
+        self.fx.skill("alpha", "name: alpha\ndescription: x", body=body)
+        self.fx.git_init()
+        code, data = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("link-missing", self.codes(data))
+
     def test_path_escape_rejected(self) -> None:
         self.fx.skill("beta", "name: beta\ndescription: x")
         self.fx.skill("alpha", "name: alpha\ndescription: x", body="See [other](../beta/SKILL.md).\n")
