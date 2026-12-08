@@ -1,0 +1,11 @@
+# Secrets and runtime data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+private-data/
+saves/
+node_modules/
+.godot/
