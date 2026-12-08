@@ -80,7 +80,7 @@ git -C $repo cat-file -e "${del}^:docs/workflow/STATUS.md" 2>$null; if ($LASTEXI
 $page = 1; $all = @()
 do {
   $batch = gh api "repos/$R/issues/comments?per_page=100&page=$page" | ConvertFrom-Json
-  if ($LASTEXITCODE -ne 0) { 'STOP: gh api вернул ошибку'; break }
+  if ($LASTEXITCODE -ne 0) { throw "STOP: gh api failed on page $page" }
   if (-not $batch) { break }
   $all += $batch; $page++
 } while ($batch.Count -eq 100)                       # ✅ 26 комментариев, 1 страница
@@ -99,7 +99,8 @@ $all | Where-Object { $_.body -match '^\[[a-z0-9._-]+(/[a-z0-9._-]+)?\]' } | For
 - endpoint `issues/comments` отдаёт комментарии **и задач, и PR** — заявки в PR тоже видны (проверено: в выборку попали комментарии PR #2 и #7);
 - у ChatGPT маркер бывает без слэша (`[chatgpt]`), поэтому регулярка допускает и `[agent]`, и `[agent/session]`;
 - `?` в колонке статуса — сигнал, а не ошибка: значит запись не входит в набор `START/CHECKPOINT/HANDOFF/RESULT/PLAN/REVIEW/ACK/RELEASE`;
-- `gh api --paginate` в PowerShell 5.1 **не** разбирается через `ConvertFrom-Json`: при нескольких страницах это несколько JSON-массивов в одном потоке. Используется цикл по страницам, как выше.
+- `gh api --paginate` в PowerShell 5.1 **не** разбирается через `ConvertFrom-Json`: при нескольких страницах это несколько JSON-массивов в одном потоке. Используется цикл по страницам, как выше;
+- сбой на середине пагинации — `throw`, а не `break`: частичный список не должен выглядеть как полный (иначе «claims не найдены» окажется ложным выводом).
 
 Порядок определяют поля из того же ответа: `created_at` (серверное время) и `id` (разрешает совпадение в одну секунду).
 
@@ -129,7 +130,7 @@ gh pr view 4 --repo $R --json commits --jq '.commits|length'                    
 ```powershell
 $n  = 7
 $pr = gh pr view $n --repo $R --json number,baseRefName,baseRefOid,headRefOid,mergeable
-if ($LASTEXITCODE -ne 0) { 'STOP: gh pr view failed' }
+if ($LASTEXITCODE -ne 0) { throw 'STOP: gh pr view failed' }
 $pr = $pr | ConvertFrom-Json
 $pr.baseRefName; $pr.baseRefOid; $pr.headRefOid        # ✅ chatgpt/development-framework · 1717f82… · 8ca8422…
 ```
@@ -138,27 +139,40 @@ $pr.baseRefName; $pr.baseRefOid; $pr.headRefOid        # ✅ chatgpt/development
 
 ```powershell
 git -C $repo fetch origin --prune
-if ($LASTEXITCODE -ne 0) { 'STOP: fetch failed' }
-git -C $repo cat-file -e "$($pr.baseRefOid)^{commit}" 2>$null; if ($LASTEXITCODE -ne 0) { 'STOP: base object missing' }
-git -C $repo cat-file -e "$($pr.headRefOid)^{commit}" 2>$null; if ($LASTEXITCODE -ne 0) { 'STOP: head object missing' }
+if ($LASTEXITCODE -ne 0) { throw 'STOP: fetch failed' }
+git -C $repo cat-file -e "$($pr.baseRefOid)^{commit}" 2>$null; if ($LASTEXITCODE -ne 0) { throw 'STOP: base object missing' }
+git -C $repo cat-file -e "$($pr.headRefOid)^{commit}" 2>$null; if ($LASTEXITCODE -ne 0) { throw 'STOP: head object missing' }
 ```
 
 Главная проверка — **равенство ревизий**, а не совпадение деревьев: при том же дереве и новом head всё равно нужен повторный review.
 
 ```powershell
-$reviewed_base = '1717f823535cfa789e2735ebaabd60e31731b513'
-$reviewed_head = 'd8a15f9a88b19a45cb6b2cbdd0c5496c11b11a62'
-$reviewed_tree = '5c14cc03fd502f0c608d3f231660a19f53f723d7'      # из раздела 6 «при ревью»
+$reviewed_base = '1717f823535cfa789e2735ebaabd60e31731b513'   # baseRefOid, зафиксированный при review
+$reviewed_head = 'ed5d151b4a906e858715c5202dd8062412c2085b'   # headRefOid, зафиксированный при review
+$reviewed_tree = '395976f10ee70a2cc3e657487bc6b96333bc94d8'   # пересчитанный при review merge-tree, не копия из другого PR
 
-if ($pr.baseRefOid -ne $reviewed_base) { 'STOP: base изменился — повторный review, затем новые reviewed_*' }
-elseif ($pr.headRefOid -ne $reviewed_head) { 'STOP: head изменился — даже при том же дереве нужен review' }
-else {
-  $pred = git -C $repo merge-tree --write-tree $pr.baseRefOid $pr.headRefOid
-  if ($LASTEXITCODE -ne 0) { 'STOP: конфликт, merge-tree вернул ненулевой код' }
-  elseif ($pred -ne $reviewed_tree) { 'STOP: предсказанное дерево отличается от проверенного' }
-  else { 'OK на момент проверки: ревизии и дерево совпадают; гонка не исключена — повторная сверка перед merge и после' }
-}
+if ($pr.baseRefOid -ne $reviewed_base) { throw 'STOP: base изменился — повторный review, затем новые reviewed_*' }
+if ($pr.headRefOid -ne $reviewed_head) { throw 'STOP: head изменился — даже при том же дереве нужен review' }
+
+$pred = git -C $repo merge-tree --write-tree $reviewed_base $reviewed_head
+if ($LASTEXITCODE -ne 0) { throw 'STOP: merge-tree вернул ненулевой код — конфликт или ошибка' }
+if ($pred -ne $reviewed_tree) { throw 'STOP: предсказанное дерево отличается от проверенного' }
+'OK на момент проверки: ревизии и дерево совпадают; гонка не исключена — повторная сверка перед merge и после'
 ```
+
+Откуда берётся `$reviewed_tree` (прогон на PR #7, ✅ фактические значения):
+
+```powershell
+git -C $repo merge-tree --write-tree $reviewed_base $reviewed_head   # ✅ exit=0 → 395976f1…
+git -C $repo rev-parse "$reviewed_head^{tree}"                        # ✅ 395976f1… — тот же OID
+git -C $repo merge-base --is-ancestor $reviewed_base $reviewed_head   # ✅ exit=0: base — предок head
+```
+
+Для сменного (stacked) PR, где base — предок head, `merge-tree` даёт ровно дерево head, поэтому оба способа совпадают. Как только это перестаёт быть правдой (base ушёл вперёд), верен только `merge-tree` — брать дерево из `rev-parse` нельзя.
+
+🐛 Копировать `reviewed_tree` из соседнего PR нельзя — это уже случилось: значение `5c14cc03…` было деревом **base** `1717f823…` (PR #4), а не деревья head `d8a15f9…` (`96c35de1…`) и `ed5d151…` (`395976f1…`). Гейт с таким «эталоном» отвергал бы верную комбинацию. Дерево пересчитывается при review того PR, который интегрируется.
+
+🛑 `throw`, а не печать `'STOP: …'`: `Write-Output` не останавливает скрипт, и следующие строки продолжают работу с непроверенными данными. Все ветки отказа выше бросают исключение — блок рассчитан на запуск скриптом целиком, а не построчно в консоли. ✅ Проверено запуском файла: с живым head скрипт печатает `OK …` и exit=0, с устаревшим `reviewed_head = d8a15f9…` останавливается на `STOP: head changed` и exit=1 (то есть управление действительно не идёт дальше).
 
 Почему «OK на момент проверки», а не «на main попадёт проверенное»: между проверкой и merge возможен чужой push. Утверждение об атомарности было бы ложным; корректная формулировка — «оба ref совпали и дерево совпало», а гарантию даёт только повторная сверка сразу перед merge и после него.
 
@@ -167,8 +181,10 @@ else {
 После merge (⚠️ шаблон, не запускался):
 
 ```powershell
-# $merge — SHA коммита на main после интеграции
+# $merge  — SHA коммита, созданного интеграцией
+# $target — целевая ветка ЭТОГО PR: $pr.baseRefName (для stacked PR это не main, а ветка нижележащего PR)
 # gh api "repos/$R/commits/$merge" --jq '[.tree.sha,(.parents|length),(.parents|map(.sha)|join(","))]|@tsv'
+# gh api "repos/$R/git/ref/heads/$target" --jq .object.sha      # куда реально встала ветка
 ```
 
 Ожидания зависят от способа интеграции:
@@ -179,7 +195,9 @@ else {
 | merge commit | **2** (= `reviewed_base`, `reviewed_head`) | `.tree.sha` == `$pred` |
 | rebase | линейка поверх base | `.tree.sha` == `$pred`; head-SHA не сохраняется |
 
-Совпадение дерева означает «на `main` попало проверенное содержимое». Оно **не** означает атомарности: между проверкой и merge возможен чужой push, поэтому сверка выполняется непосредственно перед merge и повторяется после, а `--match-head-commit` защищает только head.
+Совпадение дерева означает «в целевую ветку попало проверенное содержимое». Формулировка «на `main` попало проверенное» для PR #7 была бы неверной: его база — `chatgpt/development-framework`, и merge увеличивает её, а не `main`. Целевую ветку берём из `$pr.baseRefName`, а не подставляем по памяти.
+
+Совпадение дерева **не** означает атомарности: между проверкой и merge возможен чужой push, поэтому сверка выполняется непосредственно перед merge и повторяется после, а `--match-head-commit` защищает только head.
 
 ## 7. Атрибуция: трейлер у каждого коммита
 
