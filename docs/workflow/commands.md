@@ -1,167 +1,194 @@
 # commands.md — проверенные команды протокола v0.2
 
-Назначение: превратить правила [shift-handoff.md](shift-handoff.md) в команды, которые можно скопировать. Ничего не устанавливает, не меняет настройки и не пишет в чужие ветки: все команды ниже — чтение и вывод.
+Назначение: превратить правила [shift-handoff.md](shift-handoff.md) в команды, которые можно скопировать. Ничего не устанавливает и не меняет настройки; **единственное исключение** из «только чтение» — `git fetch`, он обновляет локальные remote-tracking refs (это и есть его назначение, раздел 1).
 
-Пометки: **✅** — выполнено на этом репозитории 2026-12-08 (приведён фактический результат), **⚠️** — шаблон, не запускался (разрушающее или требующее прав действие), **🐛** — известная ловушка Windows.
-
-Переменные для всех примеров:
+Пометки: **✅** — выполнено на этом репозитории 2026-12-08 (приведён фактический результат), **⚠️** — шаблон, не запускался, **🐛** — проверенная ловушка Windows.
 
 ```powershell
 $R    = 'JulliWan/cozy-life-rpg'
 $repo = '.'                        # путь к локальному клону
+$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)   # иначе кириллица из gh ломается
 ```
 
-## 1. Актуальные refs (перед работой и перед каждой записью)
+## 1. Актуальные refs
 
 ```powershell
-git -C $repo fetch origin --prune
+git -C $repo fetch origin --prune                          # ✅ меняет только локальные refs, remote не трогает
 git -C $repo rev-parse origin/main                         # ✅ 615bf8ace4fe…
 gh api "repos/$R/git/ref/heads/main" --jq .object.sha      # ✅ то же значение из API
 gh pr list --repo $R --state open --json number,title,headRefName,baseRefName,updatedAt
 ```
 
-Правило: значение из `fetch` и из API должно совпасть. Если не совпало — вы читаете разные моменты времени, повторите.
+Значения из `fetch` и из API должны совпасть; расхождение означает, что вы читаете разные моменты времени.
 
-Ветки, которые нельзя трогать (`chatgpt/*`), видны как `headRefName` в списке PR — это дешёвый способ не перепутать свою ветку с чужой.
+## 2. Чтение документа по ревизии: содержимое и blob SHA из одного ответа
 
-## 2. Чтение документа по ревизии: содержимое и blob SHA из одного источника
+Требование протокола — фиксировать blob SHA **того же ответа**, из которого читался текст.
 
-Требование протокола — фиксировать blob SHA **того же ответа**, из которого читался текст, а не отдельный запрос к «плавающей» ветке.
-
-**Git (офлайн, по уже скачанному репозиторию):**
+**API — один запрос, sha и текст вместе:**
 
 ```powershell
-git -C $repo rev-parse "${head}:docs/workflow/shift-handoff.md"   # ✅ b16cb7ec365b…
-git -C $repo show    "${head}:docs/workflow/shift-handoff.md"     # ✅ тот же текст
+$path = 'docs/workflow/shift-handoff.md'; $sha = '1717f823535cfa789e2735ebaabd60e31731b513'
+$j = gh api "repos/$R/contents/$path?ref=$sha" | ConvertFrom-Json
+$j.sha                                                                   # ✅ b16cb7ec365b…
+[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($j.content -replace "`n","")))   # ✅ «# Shift & Handoff v0.2»
 ```
 
-**API (без клона, один ответ = sha + текст):**
+**Git — тоже один источник (локальный object store), два вызова:**
 
 ```powershell
-gh api "repos/$R/contents/docs/workflow/shift-handoff.md?ref=$head" --jq .sha
-gh api "repos/$R/contents/docs/workflow/shift-handoff.md?ref=$head" --jq '.content|@base64d'
+git -C $repo rev-parse "${sha}:$path"   # ✅ blob SHA
+git -C $repo show    "${sha}:$path"     # ✅ тот же текст
 ```
 
-✅ Оба варианта дали один и тот же blob (`b16cb7ec…`). В запись START/HANDOFF идёт строка вида `docs/workflow/shift-handoff.md@1717f82…/b16cb7ec…`.
+В запись идёт строка `path@commit/blob`, например `docs/workflow/shift-handoff.md@1717f82…/b16cb7ec…`.
 
-🐛 `"${head}:path"` — фигурные скобки обязательны: PowerShell читает `"$head:docs"` как переменную с областью видимости `$head:docs` и подставляет пустоту.
-🐛 `--jq` с пробелами или вложенными кавычками ломается на разборе аргументов (`failed to parse jq expression`, или `gh` получает несколько аргументов). Безопасно: `--jq .sha`, `--jq '.content|@base64d'` (без пробелов), либо парсить JSON средствами PowerShell (раздел 4).
-🐛 Кириллица из `gh` приходит в консольной кодировке; перед чтением:
-```powershell
-$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-```
+🐛 `"${sha}:path"` — фигурные скобки обязательны: `"$sha:docs"` PowerShell читает как переменную с областью видимости.
+🐛 `--jq` с пробелами или вложенными кавычками ломает передачу аргументов. Либо фильтр без пробелов (`--jq .sha`, `--jq '.content|@base64d'`), либо разбор через `ConvertFrom-Json`, как выше.
 
 ## 3. Что реально изменилось, включая удаления
 
 ```powershell
-$base = '615bf8ace4fe33be96e6af1bb8501d05614cd663'
-$head = '1717f823535cfa789e2735ebaabd60e31731b513'
+$base = '615bf8ace4fe33be96e6af1bb8501d05614cd663'; $head = '1717f823535cfa789e2735ebaabd60e31731b513'
 git -C $repo diff --stat "$base..$head"
 git -C $repo log --diff-filter=D --name-only --format='-- %h %s' "$base..$head"   # ✅ нашёл удаление docs/workflow/STATUS.md
 ```
 
-✅ `git log --diff-filter=D` нашёл файл, который был добавлен и удалён внутри одной ветки. `git diff --diff-filter=D` его **не** показывает: в итоговом diff между `main` и веткой файла просто нет. Отсюда требование протокола: в PR указывать удаления отдельной строкой.
+Разница принципиальная: `git diff --diff-filter=D` показывает только удаления, видимые **в итоговом diff** (файл, добавленный и удалённый внутри ветки, там не появится), а `git log --diff-filter=D` — все удаления в истории диапазона.
 
-Для удалённого файла blob SHA берётся у родителя удаления:
+Для записи об удалении нужен blob на момент **до** удаления, то есть у родителя удаляющего коммита:
 
 ```powershell
-git -C $repo rev-parse "${head}^:docs/workflow/STATUS.md"   # ✅ fb0383bada4d… (blob на момент до удаления)
+$del = '1717f823535cfa789e2735ebaabd60e31731b513'          # коммит, который удалил файл
+git -C $repo rev-parse "${del}^:docs/workflow/STATUS.md"   # ✅ fb0383bada4d…
 ```
 
-🐛 `git rev-parse` на несуществующем пути печатает **сам аргумент** в stdout и падает с кодом 128. Всегда проверяйте `$LASTEXITCODE` (или `git cat-file -e`), иначе в документ попадёт выдуманный SHA:
+В PR пишется `deleted: docs/workflow/STATUS.md@fb0383bada4d…` (путь + blob родителя), а не «файлов не менял».
+
+🐛 `git rev-parse` на отсутствующем пути печатает сам аргумент в stdout и возвращает 128 — проверяйте код:
 ```powershell
-git -C $repo cat-file -e "${head}:docs/workflow/STATUS.md" 2>$null; if ($LASTEXITCODE -ne 0) { 'нет такого пути в ревизии' }
+git -C $repo cat-file -e "${del}^:docs/workflow/STATUS.md" 2>$null; if ($LASTEXITCODE -ne 0) { 'нет такого пути в ревизии' }
 ```
 
 ## 4. Открытые задачи и claims
 
-```powershell
-gh issue list --repo $R --state open --json number,title,updatedAt                        # ✅ вернул #5, #6
-(gh api "repos/$R/issues/comments?per_page=100" | ConvertFrom-Json) |
-  Where-Object { $_.body -match '\[dsh/' } |
-  ForEach-Object { "{0}`t{1}" -f $_.created_at, $_.html_url }                             # ✅ 3 записи
-```
-
-Порядок `created_at` — серверное время GitHub, оно же основание тай-брейка в правиле 3. Свою заявку агент читает **после** публикации: только тогда у неё есть время, с которым можно сравнивать.
-
-Пересечение по путям (заявленный scope против фактического diff):
+Диагностическая выборка (быстро, но неполно) — только один маркер и первые 100 комментариев:
 
 ```powershell
-$glob  = @('docs/workflow/*','.github/*')
-$files = git -C $repo diff --name-only "origin/main...$head"
-foreach ($f in $files) { foreach ($p in $glob) { if ($f -like $p) { "OVERLAP: $f ~ $p" } } }   # ✅ 5 пересечений
+(gh api "repos/$R/issues/comments?per_page=100" | ConvertFrom-Json) | Where-Object { $_.body -match '\[dsh/' } |
+  ForEach-Object { "{0}`t{1}" -f $_.created_at, $_.html_url }
 ```
 
-🐛 `$glob` — массив; сравнение — `-like`, не `-match` (иначе `*` и `.` в шаблонах ведут себя как регэксп).
-🐛 `"origin/main...$head"` — три точки и кавычки обязательны: без кавычек PowerShell разбирает `...` как элемент выражения.
+Полная выборка: все открытые задачи, все агенты, все маркеры с учётом `RELEASE`/`ACK`:
 
-## 5. Сверка PR перед ревью и merge
+```powershell
+$all = gh api --paginate "repos/$R/issues?state=open&per_page=100" | ConvertFrom-Json
+$issues = $all | Where-Object { -not $_.pull_request }        # ✅ 4 задачи, 4 PR (endpoint отдаёт и PR — их надо отфильтровать)
+foreach ($i in $issues) {
+  $cs = gh api --paginate "repos/$R/issues/$($i.number)/comments?per_page=100" | ConvertFrom-Json
+  $claims = @($cs | Where-Object { $_.body -match '^\[[a-z0-9.-]+/' })   # ✅ #5:2, #6:2, #8:3, #9:0
+  "$($i.number): claims=$($claims.Count)"
+}
+```
+
+Порядок определяют поля из того же ответа: `created_at` (серверное время) и `id` (разрешает совпадение в одну секунду). Прочитанная заявка считается действующей, пока нет `RELEASE` или передачи с `ACK` от нового владельца.
+
+Пересечение по путям — точная семантика git, а не `-like`:
+
+```powershell
+git -C $repo diff --name-only "origin/main...$head" -- ':(glob)docs/workflow/**'   # ✅ 3 файла
+git -C $repo diff --name-only "origin/main...$head" -- ':(glob).github/**'         # ✅ 2 файла
+```
+
+🐛 `-like` из PowerShell — не git-glob (разные правила для `*`, `**`, `?`, `.`). Для **диагностики** он годится, для **решения** о пересечении — только `:(glob)` pathspec.
+
+## 5. Сверка PR
 
 ```powershell
 gh pr view 4 --repo $R --json baseRefOid,headRefOid,mergeable --jq '[.baseRefOid,.headRefOid,.mergeable]|@tsv'   # ✅ base… head… MERGEABLE
 gh pr view 4 --repo $R --json files --jq '.files|length'                                                          # ✅ 6
-gh pr view 4 --repo $R --json commits --jq '.commits|length'
+gh pr view 4 --repo $R --json commits --jq '.commits|length'                                                      # ✅ 3
 ```
 
 `mergeable: UNKNOWN` — GitHub ещё считает; повторить через несколько секунд, не принимать за «конфликтов нет».
 
-## 6. Merge-гейт: ожидаемое интегрированное дерево
+## 6. Merge-гейт: проверяется предсказанное дерево, а не голова ветки
 
-Важно: сравнение merge-результата с деревом **head** корректно только если проверенная комбинация уже включает актуальный base. Универсальная проверка — предсказанное дерево merge, посчитанное без выполнения merge:
+При ревью записать три значения:
 
 ```powershell
-# при ревью записать:
 $reviewed_base = '615bf8ace4fe33be96e6af1bb8501d05614cd663'
 $reviewed_head = '1717f823535cfa789e2735ebaabd60e31731b513'
-$reviewed_tree = git -C $repo merge-tree --write-tree $reviewed_base $reviewed_head   # ✅ 5c14cc03fd50…
-
-# непосредственно перед merge:
-(gh api "repos/$R/git/ref/heads/main" --jq .object.sha) -eq $reviewed_base          # base не сдвинулся
-git -C $repo rev-parse "${reviewed_head}^{tree}"                                     # ✅ == $reviewed_tree
+$reviewed_tree = git -C $repo merge-tree --write-tree $reviewed_base $reviewed_head    # ✅ 5c14cc03fd50…, exit=0
 ```
 
-Смысл: `merge-tree --write-tree` считает дерево, которое получится при слиянии **текущего** base с текущим head. Если оно совпало с деревом, проверенным при ревью, — на `main` попадёт ровно проверенное содержимое, даже когда base ушёл вперёд. Если не совпало — комбинация новая, нужны повторные проверки, а не «мёржим как есть».
-
-`--match-head-commit` защищает head, а не base; защита base — только этой парой проверок.
-
-После merge (⚠️ шаблон, на реальном проекте не запускался):
+Непосредственно перед merge — пересчитать на **live** значениях, а не сравнивать голову с головой:
 
 ```powershell
-# gh api "repos/$R/git/commits/$merge_sha" --jq '[.tree.sha,(.parents|map(.sha)|join(","))]|@tsv'
-# ожидаем: дерево == предсказанное, родители == [reviewed_base, reviewed_head]
+$live_base = gh api "repos/$R/git/ref/heads/main" --jq .object.sha                          # ✅
+$live_head = gh pr view 7 --repo $R --json headRefOid --jq .headRefOid                      # ✅
+$pred = git -C $repo merge-tree --write-tree $live_base $live_head
+if ($LASTEXITCODE -ne 0) { 'КОНФЛИКТ: merge не проверен, останавливаемся' } else {
+  if ($pred -eq $reviewed_tree) { 'на main попадёт ровно проверенное дерево' } else { 'комбинация изменилась — нужны повторные проверки' }
+}
 ```
 
-## 7. Атрибуция: трейлеры
+🐛 `merge-tree --write-tree` печатает OID дерева **и при конфликте**: на конфликтных ветках exit=1, а в stdout всё равно уходит дерево (`✅ проверено на синтетической паре веток: exit=1, три stage-записи 1/2/3`). Без проверки кода возврата легко сравнить конфликтное дерево с ожидаемым.
+
+После merge (⚠️ шаблон, не запускался):
 
 ```powershell
-git -C $repo log --format=%B "$reviewed_base..$reviewed_head" | Select-String -Pattern '^Agent: ' -AllMatches   # ✅ 1 совпадение
+# $merge — SHA коммита на main после интеграции
+# gh api "repos/$R/commits/$merge" --jq '[.tree.sha,(.parents|length),(.parents|map(.sha)|join(","))]|@tsv'
 ```
 
-Добавление трейлера (⚠️ переписывает свой коммит, выполнять осознанно и до push):
+Ожидания зависят от способа интеграции:
+
+| Способ | ожидаемые parents | что сверять |
+|---|---|---|
+| squash | **1** (= `reviewed_base`) | `.tree.sha` == `$pred` |
+| merge commit | **2** (= `reviewed_base`, `reviewed_head`) | `.tree.sha` == `$pred` |
+| rebase | линейка поверх base | `.tree.sha` == `$pred`; head-SHA не сохраняется |
+
+Совпадение дерева означает «на `main` попало проверенное содержимое». Оно **не** означает атомарности: между проверкой и merge возможен чужой push, поэтому сверка выполняется непосредственно перед merge и повторяется после, а `--match-head-commit` защищает только head.
+
+## 7. Атрибуция: трейлер у каждого коммита
 
 ```powershell
-git -C $repo commit --amend -m "docs: …" -m "Agent: <agent/session>"
+foreach ($c in git -C $repo log --format='%H' "$reviewed_base..$reviewed_head") {
+  $t = @(git -C $repo log -1 --format=%B $c | Select-String -Pattern '^Agent: ').Count
+  "{0} trailer={1}" -f $c.Substring(0,8), $t      # ✅ 1717f823 trailer=1 · 918a8aca trailer=0 · a1794e7d trailer=0
+}
 ```
 
-🐛 `Select-String` считает совпадения по строкам вывода, а не по коммитам: сравнивайте число коммитов и число трейлеров отдельно.
+Считать надо по коммитам: суммарное число совпадений скрывает коммиты без трейлера.
 
-## 8. Не запускалось (шаблоны)
+Добавление (⚠️ переписывает свой коммит; только до push): `git -C $repo commit --amend -m "…" -m "Agent: <agent/session>"`.
 
-- **merge через CLI:** `gh pr merge <n> --squash --match-head-commit <head>` — только владелец/интегратор.
-- **revert после ошибочного push:** `git revert <sha>` в отдельной ветке + PR; force push запрещён.
-- **восстановление удалённой ветки:** только по разрешению владельца; наличие объектов в reflog не обещается.
-- **создание/удаление меток и настройка защиты ветки:** не выполнялось; на этом тарифе недоступно (проверено 403).
+## 8. Что **не** запускалось и что изменилось в условиях
 
-## 9. Чек-лист из команд
+- `gh pr merge`, `git revert`, post-merge сверка, включение защиты ветки — шаблоны, не выполнялись.
+- **Статус защиты изменился после перевода репозитория в public** (перепроверено 2026-12-08):
+  ```powershell
+  gh api "repos/$R/rulesets"                    # ✅ [] — rulesets читаются, ни одного не настроено
+  gh api "repos/$R/branches/main/protection"    # ✅ 404 "Branch not protected"
+  ```
+  То есть ограничение тарифа снято: защита `main` **доступна и не включена**. Прежняя формулировка «недоступно на тарифе» устарела; корректно — «технической защиты нет, потому что она не включена».
 
-Перед работой: раздел 1 → раздел 2 (blob SHA читаемых документов) → раздел 4 (claims, пересечения).
-Перед записью: раздел 1 → раздел 2 (изменилось ли то, что читали).
-Перед ревью: раздел 5 → раздел 3 (diff и удаления) → раздел 7 (трейлеры).
-Перед merge: раздел 6 (base/head/предсказанное дерево) → после merge — post-merge проверка.
-В HANDOFF: SHA из разделов 1 и 2, ссылки на commits/PR, фактические проверки из 3/5/7, что **не** запускалось.
+## 9. Чек-лист
 
-## 10. Ограничения этого файла
+| Когда | Разделы |
+|---|---|
+| перед работой | 1 → 2 (blob SHA читаемых документов) → 4 (claims, пересечения) |
+| перед записью | 1 → проверить, что читаемые документы не изменились |
+| перед ревью | 5 → 3 (diff и удаления) → 7 (трейлеры по коммитам) |
+| перед merge | 6 (live base/head → пересчёт дерева → exit code) |
+| после merge | 6 (parents + дерево + фактический `main`) |
+| в HANDOFF | SHA из 1 и 2, ссылки на commits/PR, фактические проверки из 3/5/6/7, что **не** запускалось |
 
-- Все ✅ проверены на одном репозитории (`$R`) в Windows PowerShell 5.1 с `gh` и `git` в PATH; на другой ОС и в bash-подобных оболочках часть ловушек исчезает, часть меняется.
-- Не проверялись: команды раздела 8, действия после merge, поведение `mergeable` при конкурентных пушах, работа при read-only токене.
+## 10. Ограничения
+
+- Все ✅ проверены на одном репозитории в Windows PowerShell 5.1 с `gh` и `git` 2.56 в PATH; на другой ОС часть ловушек исчезает, часть меняется.
+- Не проверялись: `gh pr merge`, revert, post-merge сверка после squash и merge commit, поведение `mergeable` при конкурентных пушах, работа при read-only токене.
+- `merge-tree --write-tree` проверен и на бесконфликтной паре (`5c14cc03…`, exit 0), и на конфликтной (exit 1) — но только на git 2.56.
 - Файл не добавляет прав и не заменяет защиту ветки: правила остаются advisory, пока владелец не включит технические ограничения.
