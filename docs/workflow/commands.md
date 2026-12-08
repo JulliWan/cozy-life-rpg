@@ -70,28 +70,38 @@ git -C $repo rev-parse "${del}^:docs/workflow/STATUS.md"   # ✅ fb0383bada4d…
 git -C $repo cat-file -e "${del}^:docs/workflow/STATUS.md" 2>$null; if ($LASTEXITCODE -ne 0) { 'нет такого пути в ревизии' }
 ```
 
-## 4. Открытые задачи и claims
+## 4. Открытые задачи и claims — ручной разбор, а не расчёт
 
-Диагностическая выборка (быстро, но неполно) — только один маркер и первые 100 комментариев:
+Ключевое ограничение: **этот раздел даёт список, а не ответ**. Какая заявка действующая — решает человек или агент, прочитавший статусы. Автоматически «активные claims» здесь не вычисляются: правило `RELEASE`/`ACK` слишком содержательное, чтобы сводить его к регулярке.
 
-```powershell
-(gh api "repos/$R/issues/comments?per_page=100" | ConvertFrom-Json) | Where-Object { $_.body -match '\[dsh/' } |
-  ForEach-Object { "{0}`t{1}" -f $_.created_at, $_.html_url }
-```
-
-Полная выборка: все открытые задачи, все агенты, все маркеры с учётом `RELEASE`/`ACK`:
+Список по всем страницам, всем агентам и всем статусам:
 
 ```powershell
-$all = gh api --paginate "repos/$R/issues?state=open&per_page=100" | ConvertFrom-Json
-$issues = $all | Where-Object { -not $_.pull_request }        # ✅ 4 задачи, 4 PR (endpoint отдаёт и PR — их надо отфильтровать)
-foreach ($i in $issues) {
-  $cs = gh api --paginate "repos/$R/issues/$($i.number)/comments?per_page=100" | ConvertFrom-Json
-  $claims = @($cs | Where-Object { $_.body -match '^\[[a-z0-9.-]+/' })   # ✅ #5:2, #6:2, #8:3, #9:0
-  "$($i.number): claims=$($claims.Count)"
-}
+$page = 1; $all = @()
+do {
+  $batch = gh api "repos/$R/issues/comments?per_page=100&page=$page" | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0) { 'STOP: gh api вернул ошибку'; break }
+  if (-not $batch) { break }
+  $all += $batch; $page++
+} while ($batch.Count -eq 100)                       # ✅ 26 комментариев, 1 страница
+@($all).Count
+
+$all | Where-Object { $_.body -match '^\[[a-z0-9._-]+(/[a-z0-9._-]+)?\]' } | ForEach-Object {
+  $m = [regex]::Match($_.body, '^\[([a-z0-9._-]+(?:/[a-z0-9._-]+)?)\]\s*(START|CHECKPOINT|HANDOFF|RESULT|PLAN|REVIEW|ACK|RELEASE)')
+  $agent = $m.Groups[1].Value
+  $kind  = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { '?' }
+  "{0} | {1} | {2} | {3}" -f $_.created_at, $agent, $kind, $_.html_url
+}                                                     # ✅ 23 записи; встречаются '?' — это статус вне набора, разбирать вручную
 ```
 
-Порядок определяют поля из того же ответа: `created_at` (серверное время) и `id` (разрешает совпадение в одну секунду). Прочитанная заявка считается действующей, пока нет `RELEASE` или передачи с `ACK` от нового владельца.
+Что важно знать про этот список:
+
+- endpoint `issues/comments` отдаёт комментарии **и задач, и PR** — заявки в PR тоже видны (проверено: в выборку попали комментарии PR #2 и #7);
+- у ChatGPT маркер бывает без слэша (`[chatgpt]`), поэтому регулярка допускает и `[agent]`, и `[agent/session]`;
+- `?` в колонке статуса — сигнал, а не ошибка: значит запись не входит в набор `START/CHECKPOINT/HANDOFF/RESULT/PLAN/REVIEW/ACK/RELEASE`;
+- `gh api --paginate` в PowerShell 5.1 **не** разбирается через `ConvertFrom-Json`: при нескольких страницах это несколько JSON-массивов в одном потоке. Используется цикл по страницам, как выше.
+
+Порядок определяют поля из того же ответа: `created_at` (серверное время) и `id` (разрешает совпадение в одну секунду).
 
 Пересечение по путям — точная семантика git, а не `-like`:
 
@@ -112,28 +122,47 @@ gh pr view 4 --repo $R --json commits --jq '.commits|length'                    
 
 `mergeable: UNKNOWN` — GitHub ещё считает; повторить через несколько секунд, не принимать за «конфликтов нет».
 
-## 6. Merge-гейт: проверяется предсказанное дерево, а не голова ветки
+## 6. Merge-гейт: сверяются ревизии, а не только дерево
 
-При ревью записать три значения:
+Порядок важен: сначала один ответ о PR даёт **все три факта** (имя base, его OID, OID head). Нельзя подставлять `main`, если PR целится в другую ветку.
 
 ```powershell
-$reviewed_base = '615bf8ace4fe33be96e6af1bb8501d05614cd663'
-$reviewed_head = '1717f823535cfa789e2735ebaabd60e31731b513'
-$reviewed_tree = git -C $repo merge-tree --write-tree $reviewed_base $reviewed_head    # ✅ 5c14cc03fd50…, exit=0
+$n  = 7
+$pr = gh pr view $n --repo $R --json number,baseRefName,baseRefOid,headRefOid,mergeable
+if ($LASTEXITCODE -ne 0) { 'STOP: gh pr view failed' }
+$pr = $pr | ConvertFrom-Json
+$pr.baseRefName; $pr.baseRefOid; $pr.headRefOid        # ✅ chatgpt/development-framework · 1717f82… · 8ca8422…
 ```
 
-Непосредственно перед merge — пересчитать на **live** значениях, а не сравнивать голову с головой:
+Объекты должны быть на диске — до любых вычислений:
 
 ```powershell
-$live_base = gh api "repos/$R/git/ref/heads/main" --jq .object.sha                          # ✅
-$live_head = gh pr view 7 --repo $R --json headRefOid --jq .headRefOid                      # ✅
-$pred = git -C $repo merge-tree --write-tree $live_base $live_head
-if ($LASTEXITCODE -ne 0) { 'КОНФЛИКТ: merge не проверен, останавливаемся' } else {
-  if ($pred -eq $reviewed_tree) { 'на main попадёт ровно проверенное дерево' } else { 'комбинация изменилась — нужны повторные проверки' }
+git -C $repo fetch origin --prune
+if ($LASTEXITCODE -ne 0) { 'STOP: fetch failed' }
+git -C $repo cat-file -e "$($pr.baseRefOid)^{commit}" 2>$null; if ($LASTEXITCODE -ne 0) { 'STOP: base object missing' }
+git -C $repo cat-file -e "$($pr.headRefOid)^{commit}" 2>$null; if ($LASTEXITCODE -ne 0) { 'STOP: head object missing' }
+```
+
+Главная проверка — **равенство ревизий**, а не совпадение деревьев: при том же дереве и новом head всё равно нужен повторный review.
+
+```powershell
+$reviewed_base = '1717f823535cfa789e2735ebaabd60e31731b513'
+$reviewed_head = 'd8a15f9a88b19a45cb6b2cbdd0c5496c11b11a62'
+$reviewed_tree = '5c14cc03fd502f0c608d3f231660a19f53f723d7'      # из раздела 6 «при ревью»
+
+if ($pr.baseRefOid -ne $reviewed_base) { 'STOP: base изменился — повторный review, затем новые reviewed_*' }
+elseif ($pr.headRefOid -ne $reviewed_head) { 'STOP: head изменился — даже при том же дереве нужен review' }
+else {
+  $pred = git -C $repo merge-tree --write-tree $pr.baseRefOid $pr.headRefOid
+  if ($LASTEXITCODE -ne 0) { 'STOP: конфликт, merge-tree вернул ненулевой код' }
+  elseif ($pred -ne $reviewed_tree) { 'STOP: предсказанное дерево отличается от проверенного' }
+  else { 'OK на момент проверки: ревизии и дерево совпадают; гонка не исключена — повторная сверка перед merge и после' }
 }
 ```
 
-🐛 `merge-tree --write-tree` печатает OID дерева **и при конфликте**: на конфликтных ветках exit=1, а в stdout всё равно уходит дерево (`✅ проверено на синтетической паре веток: exit=1, три stage-записи 1/2/3`). Без проверки кода возврата легко сравнить конфликтное дерево с ожидаемым.
+Почему «OK на момент проверки», а не «на main попадёт проверенное»: между проверкой и merge возможен чужой push. Утверждение об атомарности было бы ложным; корректная формулировка — «оба ref совпали и дерево совпало», а гарантию даёт только повторная сверка сразу перед merge и после него.
+
+🐛 `merge-tree --write-tree` печатает OID дерева **и при конфликте**: на конфликтных ветках код возврата 1, а в stdout всё равно уходит дерево (✅ проверено на синтетической паре веток: exit=1, три stage-записи 1/2/3). Без проверки кода возврата легко сравнить конфликтное дерево с ожидаемым.
 
 После merge (⚠️ шаблон, не запускался):
 
@@ -179,7 +208,7 @@ foreach ($c in git -C $repo log --format='%H' "$reviewed_base..$reviewed_head") 
 
 | Когда | Разделы |
 |---|---|
-| перед работой | 1 → 2 (blob SHA читаемых документов) → 4 (claims, пересечения) |
+| перед работой | 1 → 2 (blob SHA читаемых документов) → 4 (список заявок, **разбор вручную**) |
 | перед записью | 1 → проверить, что читаемые документы не изменились |
 | перед ревью | 5 → 3 (diff и удаления) → 7 (трейлеры по коммитам) |
 | перед merge | 6 (live base/head → пересчёт дерева → exit code) |
@@ -191,4 +220,6 @@ foreach ($c in git -C $repo log --format='%H' "$reviewed_base..$reviewed_head") 
 - Все ✅ проверены на одном репозитории в Windows PowerShell 5.1 с `gh` и `git` 2.56 в PATH; на другой ОС часть ловушек исчезает, часть меняется.
 - Не проверялись: `gh pr merge`, revert, post-merge сверка после squash и merge commit, поведение `mergeable` при конкурентных пушах, работа при read-only токене.
 - `merge-tree --write-tree` проверен и на бесконфликтной паре (`5c14cc03…`, exit 0), и на конфликтной (exit 1) — но только на git 2.56.
+- Merge-гейт исполнялся на реальном PR: при изменившемся head ветка `elseif` печатает `STOP: head изменился` (✅ проверено). Ни одна из веток `STOP` не приводила к записи — гейт только читает.
+- Раздел 4 проверен на реальном репозитории: 26 комментариев одной страницей, 23 записи-претенденты, среди них `[chatgpt]` без слэша и статусы вне набора (`?`). Многопользовательская пагинация (2+ страницы) не проверялась — в репозитории пока одна страница.
 - Файл не добавляет прав и не заменяет защиту ветки: правила остаются advisory, пока владелец не включит технические ограничения.
